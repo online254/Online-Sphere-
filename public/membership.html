@@ -351,6 +351,13 @@ async function checkPaymentStatus(requestId, checkId) {
         message.textContent = "Failed: M-Pesa did not complete this payment. You can try again.";
         return;
       }
+      if (payment.status === "Review") {
+        paymentIsPending = true;
+        submitButton.disabled = true;
+        submitButton.textContent = "Payment needs review";
+        message.textContent = "This payment needs manual verification. Do not send another payment; contact Online Sphere support.";
+        return;
+      }
       message.textContent = `Pending: waiting for M-Pesa confirmation for KSh ${Number(payment.amount).toLocaleString("en-KE")}.`;
     } catch (_) {
       message.textContent = "Pending: payment confirmation is not available yet.";
@@ -414,6 +421,7 @@ form.addEventListener("submit", async function(event) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         phone: phone,
         packageName: packageName
@@ -447,12 +455,16 @@ form.addEventListener("submit", async function(event) {
     if (!data.requestId) throw new Error("The payment service did not return a payment reference.");
     paymentIsPending = true;
     paymentStatusCheck += 1;
-    message.textContent = "Pending: STK Push accepted. Check your phone and complete the M-Pesa prompt.";
+    message.textContent = data.pending
+      ? data.message || "Pending: Safaricom has not returned a final STK response. Check payment status before retrying."
+      : "Pending: STK Push accepted. Check your phone and complete the M-Pesa prompt.";
     checkPaymentStatus(data.requestId, paymentStatusCheck);
 
   } catch (error) {
-    message.textContent = error.message ||
-      "Unable to connect to the payment service. Check your internet connection and retry.";
+    message.textContent = error.name === "TimeoutError" || error.name === "AbortError"
+      ? "The payment request timed out. Check payment status before retrying to avoid a duplicate prompt."
+      : error.message ||
+        "Unable to connect to the payment service. Check your internet connection and retry.";
   } finally {
     submitButton.disabled = paymentIsPending;
     submitButton.textContent = paymentIsPending ? "Waiting for confirmation..." : "Send STK Push ↗";

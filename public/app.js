@@ -359,6 +359,21 @@ document.addEventListener("DOMContentLoaded", () => {
                         }
                         return;
                     }
+
+                    if (payment.status === "Review") {
+                        depositPaymentPending = true;
+                        if (depositSubmitButton) {
+                            depositSubmitButton.disabled = true;
+                            depositSubmitButton.textContent = "Payment needs review";
+                        }
+                        if (paymentStatus) {
+                            paymentStatus.textContent =
+                                "This payment needs manual verification. Do not send another payment; contact Online Sphere support.";
+                            paymentStatus.hidden = false;
+                            paymentStatus.dataset.state = "error";
+                        }
+                        return;
+                    }
                 } catch (_) {
                     // Retry transient status lookups until the confirmation window expires.
                 }
@@ -543,6 +558,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                 "Accept": "application/json"
                             },
                             credentials: "include",
+                            signal: AbortSignal.timeout(45000),
                             body: JSON.stringify(requestBody)
                         }
                     );
@@ -610,7 +626,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
                     if (paymentStatus) {
                         paymentStatus.textContent =
-                            `Pending: STK Push accepted for ${formatKES(amount)}. Complete the prompt on your phone.`;
+                            result.pending
+                                ? result.message || "Safaricom has not returned a final STK response. Check payment status before retrying."
+                                : `Pending: STK Push accepted for ${formatKES(amount)}. Complete the prompt on your phone.`;
 
                         paymentStatus.hidden = false;
 
@@ -638,9 +656,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     );
 
                     const message =
-                        error && error.message
-                            ? error.message
-                            : "Unable to contact the payment server. Check your connection.";
+                        error && (error.name === "TimeoutError" || error.name === "AbortError")
+                            ? "The payment request timed out. Check payment status before retrying to avoid a duplicate prompt."
+                            : error && error.message
+                                ? error.message
+                                : "Unable to contact the payment server. Check your connection.";
 
                     showToast(
                         "Payment Request Failed",

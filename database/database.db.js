@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id TEXT NOT NULL UNIQUE,
     user_id INTEGER REFERENCES users(id),
+    account_reference TEXT,
     phone TEXT NOT NULL,
     package_name TEXT NOT NULL,
     amount INTEGER NOT NULL,
