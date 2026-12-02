@@ -47,7 +47,7 @@ function ensureColumn(table, column, definition) {
 ensureColumn('users', 'referral_code', 'TEXT');
 ensureColumn('users', 'referred_by_user_id', 'INTEGER REFERENCES users(id)');
 ensureColumn('payment_attempts', 'user_id', 'INTEGER REFERENCES users(id)');
-db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL; CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash); CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_attempts_one_active_per_user ON payment_attempts(user_id) WHERE user_id IS NOT NULL AND status IN ('pending','stk_sent');`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL; CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -510,13 +510,14 @@ app.post('/api/mpesa/stkpush', requireSession, async (req, res) => {
     const config = mpesaConfig();
     if (config.issues.length) return res.status(503).json({ success: false, requestId, message: 'Payment service is not fully configured for the provisioned Safaricom account.' });
     const amount = PACKAGES[packageName];
-    try {
+    const createAttempt = db.transaction(() => {
+      const activeAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
+      if (activeAttempt) return { existingRequestId: activeAttempt.request_id };
       db.prepare(`INSERT INTO payment_attempts (request_id,user_id,phone,package_name,amount,status) VALUES (?,?,?,?,?,'pending')`).run(requestId, req.member.id, phone, packageName, amount);
-    } catch (error) {
-      const currentAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
-      if (currentAttempt) return res.status(409).json({ success: false, pending: true, requestId: currentAttempt.request_id, message: 'A payment request is already pending. Check its status before trying again.' });
-      throw error;
-    }
+      return { existingRequestId: null };
+    });
+    const attemptResult = createAttempt();
+    if (attemptResult.existingRequestId) return res.status(409).json({ success: false, pending: true, requestId: attemptResult.existingRequestId, message: 'A payment request is already pending. Check its status before trying again.' });
     const timestamp = mpesaTimestamp();
     const response = await fetch(`${config.baseURL}/mpesa/stkpush/v1/processrequest`, {
       method: 'POST',
