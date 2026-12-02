@@ -253,6 +253,7 @@ input:focus,select:focus{border-color:#7198ff}
       <button class="close" id="closeModal" type="button" aria-label="Close">×</button>
     </div>
     <p>Confirm your membership package and enter the phone number that should receive the STK prompt.</p>
+    <p class="fineprint"><a href="login.html">Sign in</a> before paying. The M-Pesa number must match the phone registered to your member account.</p>
 
     <form id="checkoutForm">
       <label for="packageName">Membership package</label>
@@ -272,7 +273,7 @@ input:focus,select:focus{border-color:#7198ff}
 
       <button class="btn primary submit" id="submitButton" type="submit">Send STK Push ↗</button>
       <p class="message" id="message" role="status" aria-live="polite"></p>
-      <p class="fineprint">The server must accept the request and Safaricom must process the payment. Membership should only be activated after your backend verifies the payment result. Never enter your M-Pesa PIN on this website.</p>
+      <p class="fineprint">After verified M-Pesa confirmation, this payment activates the selected membership and credits the same amount to your wallet. Never enter your M-Pesa PIN on this website.</p>
     </form>
   </div>
 </div>
@@ -294,6 +295,8 @@ const amountDisplay = document.getElementById("amountDisplay");
 const message = document.getElementById("message");
 const submitButton = document.getElementById("submitButton");
 const form = document.getElementById("checkoutForm");
+let paymentStatusCheck = 0;
+let paymentIsPending = false;
 
 document.getElementById("year").textContent = new Date().getFullYear();
 
@@ -315,6 +318,47 @@ function openCheckout(packageName) {
 function closeCheckout() {
   modal.classList.remove("show");
   document.body.style.overflow = "";
+}
+
+async function checkPaymentStatus(requestId, checkId) {
+  const statusUrl = API_URL.replace(/\/stkpush$/, `/payments/${encodeURIComponent(requestId)}`);
+  const deadline = Date.now() + 120000;
+
+  while (Date.now() < deadline && checkId === paymentStatusCheck) {
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    if (checkId !== paymentStatusCheck) return;
+
+    try {
+      const response = await fetch(statusUrl, { credentials: "include", cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        message.textContent = data.message || "Payment status is unavailable.";
+        return;
+      }
+
+      const payment = data.payment;
+      if (payment.status === "Successful") {
+        paymentIsPending = false;
+        submitButton.disabled = false;
+        submitButton.textContent = "Send STK Push ↗";
+        message.textContent = `Successful: your ${payment.packageName} membership is active and KSh ${Number(payment.amount).toLocaleString("en-KE")} has been added to your wallet.`;
+        return;
+      }
+      if (payment.status === "Failed") {
+        paymentIsPending = false;
+        submitButton.disabled = false;
+        submitButton.textContent = "Send STK Push ↗";
+        message.textContent = "Failed: M-Pesa did not complete this payment. You can try again.";
+        return;
+      }
+      message.textContent = `Pending: waiting for M-Pesa confirmation for KSh ${Number(payment.amount).toLocaleString("en-KE")}.`;
+    } catch (_) {
+      message.textContent = "Pending: payment confirmation is not available yet.";
+    }
+  }
+  if (checkId === paymentStatusCheck) {
+    message.textContent = "Pending: no final M-Pesa confirmation has arrived yet. Check your dashboard before starting another payment.";
+  }
 }
 
 packageSelect.addEventListener("change", updateAmount);
@@ -369,6 +413,7 @@ form.addEventListener("submit", async function(event) {
     const response = await fetch(API_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify({
         phone: phone,
         packageName: packageName
@@ -384,6 +429,14 @@ form.addEventListener("submit", async function(event) {
       throw new Error("The server returned an unexpected response. Please try again later.");
     }
 
+    if (!response.ok && data.pending && data.requestId) {
+      paymentIsPending = true;
+      paymentStatusCheck += 1;
+      message.textContent = "Pending: checking the existing M-Pesa request.";
+      checkPaymentStatus(data.requestId, paymentStatusCheck);
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(
         data.message || data.error ||
@@ -391,16 +444,18 @@ form.addEventListener("submit", async function(event) {
       );
     }
 
-    message.textContent =
-      (data.message || "The STK request was accepted by the server.") +
-      " Check your phone for the M-Pesa prompt. This message does not confirm payment.";
+    if (!data.requestId) throw new Error("The payment service did not return a payment reference.");
+    paymentIsPending = true;
+    paymentStatusCheck += 1;
+    message.textContent = "Pending: STK Push accepted. Check your phone and complete the M-Pesa prompt.";
+    checkPaymentStatus(data.requestId, paymentStatusCheck);
 
   } catch (error) {
     message.textContent = error.message ||
       "Unable to connect to the payment service. Check your internet connection and retry.";
   } finally {
-    submitButton.disabled = false;
-    submitButton.textContent = "Send STK Push ↗";
+    submitButton.disabled = paymentIsPending;
+    submitButton.textContent = paymentIsPending ? "Waiting for confirmation..." : "Send STK Push ↗";
   }
 });
 

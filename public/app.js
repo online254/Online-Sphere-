@@ -305,6 +305,72 @@ document.addEventListener("DOMContentLoaded", () => {
             $("#depositPaymentStatus");
 
         let depositRequestInProgress = false;
+        let depositPaymentPending = false;
+
+        async function pollDepositStatus(requestId) {
+            const statusUrl = MPESA_STK_ENDPOINT.replace(
+                /\/stkpush$/,
+                `/payments/${encodeURIComponent(requestId)}`
+            );
+            const deadline = Date.now() + 120000;
+
+            while (Date.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 3000));
+
+                try {
+                    const response = await fetch(statusUrl, {
+                        credentials: "include",
+                        cache: "no-store"
+                    });
+                    const result = await response.json();
+
+                    if (!response.ok || !result.success) {
+                        if (paymentStatus) {
+                            paymentStatus.textContent =
+                                result.message || "Payment status is unavailable.";
+                            paymentStatus.hidden = false;
+                        }
+                        return;
+                    }
+
+                    const payment = result.payment;
+                    if (payment.status === "Successful") {
+                        depositPaymentPending = false;
+                        const text =
+                            `Successful: ${payment.packageName} membership activated and ` +
+                            `${formatKES(payment.amount)} added to your wallet.`;
+                        showToast("Payment Successful", text);
+                        if (paymentStatus) {
+                            paymentStatus.textContent = text;
+                            paymentStatus.hidden = false;
+                            paymentStatus.dataset.state = "success";
+                        }
+                        return;
+                    }
+
+                    if (payment.status === "Failed") {
+                        depositPaymentPending = false;
+                        const text = "Failed: M-Pesa did not complete this payment. You can try again.";
+                        showToast("Payment Failed", text, "error");
+                        if (paymentStatus) {
+                            paymentStatus.textContent = text;
+                            paymentStatus.hidden = false;
+                            paymentStatus.dataset.state = "error";
+                        }
+                        return;
+                    }
+                } catch (_) {
+                    // Retry transient status lookups until the confirmation window expires.
+                }
+            }
+
+            if (paymentStatus) {
+                paymentStatus.textContent =
+                    "Pending: no final M-Pesa confirmation has arrived yet. Check your dashboard before starting another payment.";
+                paymentStatus.hidden = false;
+                paymentStatus.dataset.state = "loading";
+            }
+        }
 
         function getPackagePrice(packageName) {
             if (
@@ -358,8 +424,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (
                 depositSubmitButton &&
-                !depositRequestInProgress
+                !depositRequestInProgress &&
+                !depositPaymentPending
             ) {
+                depositSubmitButton.disabled = false;
                 depositSubmitButton.textContent =
                     amount === null
                         ? "Pay with M-Pesa"
@@ -466,13 +534,6 @@ document.addEventListener("DOMContentLoaded", () => {
                         packageName: packageName
                     };
 
-                    console.log("Online Sphere STK request:", {
-                        endpoint: MPESA_STK_ENDPOINT,
-                        packageName: packageName,
-                        expectedAmount: amount,
-                        phone: phone
-                    });
-
                     const response = await fetch(
                         MPESA_STK_ENDPOINT,
                         {
@@ -481,6 +542,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                 "Content-Type": "application/json",
                                 "Accept": "application/json"
                             },
+                            credentials: "include",
                             body: JSON.stringify(requestBody)
                         }
                     );
@@ -490,17 +552,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
                     const contentType =
                         response.headers.get("content-type") || "";
-
-                    console.log(
-                        "Online Sphere STK diagnostic:",
-                        {
-                            httpStatus: response.status,
-                            responseOK: response.ok,
-                            contentType: contentType,
-                            responseBody:
-                                responseText.slice(0, 1000)
-                        }
-                    );
 
                     let result;
 
@@ -523,6 +574,17 @@ document.addEventListener("DOMContentLoaded", () => {
                         );
                     }
 
+                    if (!response.ok && result.pending && result.requestId) {
+                        depositPaymentPending = true;
+                        if (paymentStatus) {
+                            paymentStatus.textContent =
+                                "Pending: checking the existing M-Pesa request.";
+                            paymentStatus.hidden = false;
+                        }
+                        await pollDepositStatus(result.requestId);
+                        return;
+                    }
+
                     if (!response.ok || result.success === false) {
                         const serverMessage =
                             typeof result.message === "string"
@@ -538,21 +600,17 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
 
                     if (result.success !== true) {
-                        console.warn(
-                            "STK response has no success:true flag.",
-                            result
-                        );
+                        throw new Error("The payment service returned an invalid response.");
                     }
 
-                    showToast(
-                        "M-Pesa Request Sent",
-                        `Check ${phone} for an STK Push prompt for ${formatKES(amount)}. Payment is not confirmed yet.`
-                    );
+                    if (!result.requestId) {
+                        throw new Error("The payment service did not return a payment reference.");
+                    }
+                    depositPaymentPending = true;
 
                     if (paymentStatus) {
                         paymentStatus.textContent =
-                            `STK Push response received for ${packageName}, ${formatKES(amount)}. ` +
-                            "Complete the prompt on your phone and wait for payment confirmation.";
+                            `Pending: STK Push accepted for ${formatKES(amount)}. Complete the prompt on your phone.`;
 
                         paymentStatus.hidden = false;
 
@@ -567,12 +625,11 @@ document.addEventListener("DOMContentLoaded", () => {
                         );
                     }
 
-                    console.log(
-                        "Online Sphere STK response parsed:",
-                        result
+                    showToast(
+                        "M-Pesa Request Sent",
+                        `Check your phone for the ${formatKES(amount)} prompt. Payment is not confirmed yet.`
                     );
-
-                    /* Only a verified Daraja callback confirms payment. */
+                    await pollDepositStatus(result.requestId);
 
                 } catch (error) {
                     console.error(
@@ -609,7 +666,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     depositRequestInProgress = false;
 
                     if (depositSubmitButton) {
-                        depositSubmitButton.disabled = false;
+                        depositSubmitButton.disabled = depositPaymentPending;
                         updatePackageFee();
                     }
                 }
