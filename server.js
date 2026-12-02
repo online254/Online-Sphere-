@@ -46,7 +46,8 @@ function ensureColumn(table, column, definition) {
 }
 ensureColumn('users', 'referral_code', 'TEXT');
 ensureColumn('users', 'referred_by_user_id', 'INTEGER REFERENCES users(id)');
-db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL; CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);`);
+ensureColumn('payment_attempts', 'user_id', 'INTEGER REFERENCES users(id)');
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL; CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash); CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_attempts_one_active_per_user ON payment_attempts(user_id) WHERE user_id IS NOT NULL AND status IN ('pending','stk_sent');`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -446,69 +447,169 @@ app.post('/api/opportunities/:id/submit', requireSession, (req, res) => {
   res.status(201).json({ success: true, submissionId: Number(result.lastInsertRowid), message: 'Submission sent for administrator review.' });
 });
 
-// M-Pesa Daraja STK Push remains available; membership is only activated by a validated callback.
-function missingMpesaConfig() { return ['MPESA_CONSUMER_KEY','MPESA_CONSUMER_SECRET','MPESA_SHORTCODE','MPESA_PASSKEY','MPESA_CALLBACK_URL'].filter((key) => !process.env[key]); }
-function mpesaBase() { return process.env.MPESA_ENV === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke'; }
-function mpesaTimestamp() { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}${String(d.getSeconds()).padStart(2,'0')}`; }
-async function mpesaToken() {
-  const auth = Buffer.from(`${process.env.MPESA_CONSUMER_KEY}:${process.env.MPESA_CONSUMER_SECRET}`).toString('base64');
-  const response = await fetch(`${mpesaBase()}/oauth/v1/generate?grant_type=client_credentials`, { headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(20000) });
-  const data = await response.json();
+// M-Pesa credentials and the shortcode/Till relationship must match Safaricom provisioning.
+const MPESA_TRANSACTION_TYPES = new Set(['CustomerPayBillOnline', 'CustomerBuyGoodsOnline']);
+function mpesaConfig() {
+  const config = {
+    environment: String(process.env.MPESA_ENV || '').trim().toLowerCase(),
+    consumerKey: String(process.env.MPESA_CONSUMER_KEY || '').trim(),
+    consumerSecret: String(process.env.MPESA_CONSUMER_SECRET || '').trim(),
+    businessShortCode: String(process.env.MPESA_BUSINESS_SHORT_CODE || '').trim(),
+    partyB: String(process.env.MPESA_PARTY_B || '').trim(),
+    passkey: String(process.env.MPESA_PASSKEY || '').trim(),
+    transactionType: String(process.env.MPESA_TRANSACTION_TYPE || '').trim(),
+    callbackURL: String(process.env.MPESA_CALLBACK_URL || '').trim()
+  };
+  const issues = [];
+  for (const [key, value] of [
+    ['MPESA_CONSUMER_KEY', config.consumerKey],
+    ['MPESA_CONSUMER_SECRET', config.consumerSecret],
+    ['MPESA_BUSINESS_SHORT_CODE', config.businessShortCode],
+    ['MPESA_PARTY_B', config.partyB],
+    ['MPESA_PASSKEY', config.passkey],
+    ['MPESA_CALLBACK_URL', config.callbackURL]
+  ]) {
+    if (!value || /^(YOUR_|CHANGE_ME|replace-with)/i.test(value)) issues.push(key);
+  }
+  if (!['production', 'sandbox'].includes(config.environment)) issues.push('MPESA_ENV');
+  if (!MPESA_TRANSACTION_TYPES.has(config.transactionType)) issues.push('MPESA_TRANSACTION_TYPE');
+  if (config.businessShortCode && !/^\d{5,8}$/.test(config.businessShortCode)) issues.push('MPESA_BUSINESS_SHORT_CODE');
+  if (config.partyB && !/^\d{5,8}$/.test(config.partyB)) issues.push('MPESA_PARTY_B');
+  try {
+    const callback = new URL(config.callbackURL);
+    if (callback.protocol !== 'https:' || callback.hostname === 'localhost' || /YOUR|EXAMPLE|PLACEHOLDER/i.test(callback.hostname) || !callback.pathname.endsWith('/api/mpesa/callback')) {
+      issues.push('MPESA_CALLBACK_URL');
+    }
+  } catch (_) {
+    issues.push('MPESA_CALLBACK_URL');
+  }
+  return { ...config, issues: [...new Set(issues)], baseURL: config.environment === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke' };
+}
+function mpesaTimestamp(date = new Date()) {
+  return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, '0')}${String(date.getUTCDate()).padStart(2, '0')}${String(date.getUTCHours()).padStart(2, '0')}${String(date.getUTCMinutes()).padStart(2, '0')}${String(date.getUTCSeconds()).padStart(2, '0')}`;
+}
+async function mpesaToken(config) {
+  const auth = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
+  const response = await fetch(`${config.baseURL}/oauth/v1/generate?grant_type=client_credentials`, { headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(20000) });
+  const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) throw new Error('M-Pesa authentication failed');
   return data.access_token;
 }
-app.post('/api/mpesa/stkpush', async (req, res) => {
+app.post('/api/mpesa/stkpush', requireSession, async (req, res) => {
   const requestId = crypto.randomUUID();
   try {
-    if (missingMpesaConfig().length) return res.status(503).json({ success: false, requestId, message: 'Payment service is not fully configured.' });
+    const memberPhone = normalizePhone(req.member.phone);
+    if (!memberPhone) return res.status(400).json({ success: false, requestId, message: 'Add a valid M-Pesa phone number to your member account before paying.' });
     const phone = normalizePhone(req.body?.phone);
     const packageName = String(req.body?.packageName || '').trim();
     if (!phone) return res.status(400).json({ success: false, requestId, message: 'Enter a valid Kenyan M-Pesa phone number.' });
+    if (phone !== memberPhone) return res.status(400).json({ success: false, requestId, message: 'Use the M-Pesa phone number registered to your signed-in member account.' });
     if (!Object.hasOwn(PACKAGES, packageName)) return res.status(400).json({ success: false, requestId, message: 'Select a valid membership package.' });
+    const activeAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
+    if (activeAttempt) return res.status(409).json({ success: false, pending: true, requestId: activeAttempt.request_id, message: 'A payment request is already pending. Check its status before trying again.' });
+    const config = mpesaConfig();
+    if (config.issues.length) return res.status(503).json({ success: false, requestId, message: 'Payment service is not fully configured for the provisioned Safaricom account.' });
     const amount = PACKAGES[packageName];
-    db.prepare(`INSERT INTO payment_attempts (request_id,phone,package_name,amount,status) VALUES (?,?,?,?,'pending')`).run(requestId, phone, packageName, amount);
+    try {
+      db.prepare(`INSERT INTO payment_attempts (request_id,user_id,phone,package_name,amount,status) VALUES (?,?,?,?,?,'pending')`).run(requestId, req.member.id, phone, packageName, amount);
+    } catch (error) {
+      const currentAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
+      if (currentAttempt) return res.status(409).json({ success: false, pending: true, requestId: currentAttempt.request_id, message: 'A payment request is already pending. Check its status before trying again.' });
+      throw error;
+    }
     const timestamp = mpesaTimestamp();
-    const response = await fetch(`${mpesaBase()}/mpesa/stkpush/v1/processrequest`, { method: 'POST', headers: { Authorization: `Bearer ${await mpesaToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ BusinessShortCode: process.env.MPESA_SHORTCODE, Password: Buffer.from(`${process.env.MPESA_SHORTCODE}${process.env.MPESA_PASSKEY}${timestamp}`).toString('base64'), Timestamp: timestamp, TransactionType: 'CustomerPayBillOnline', Amount: amount, PartyA: phone, PartyB: process.env.MPESA_SHORTCODE, PhoneNumber: phone, CallBackURL: process.env.MPESA_CALLBACK_URL, AccountReference: `OS-${packageName}`, TransactionDesc: `Online Sphere ${packageName}` }), signal: AbortSignal.timeout(30000) });
-    const data = await response.json();
+    const response = await fetch(`${config.baseURL}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await mpesaToken(config)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        BusinessShortCode: config.businessShortCode,
+        Password: Buffer.from(`${config.businessShortCode}${config.passkey}${timestamp}`).toString('base64'),
+        Timestamp: timestamp,
+        TransactionType: config.transactionType,
+        Amount: amount,
+        PartyA: phone,
+        PartyB: config.partyB,
+        PhoneNumber: phone,
+        CallBackURL: config.callbackURL,
+        AccountReference: `OS-${packageName}`,
+        TransactionDesc: `Online Sphere ${packageName}`
+      }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ResponseCode !== '0') {
-      db.prepare(`UPDATE payment_attempts SET status='rejected',updated_at=CURRENT_TIMESTAMP WHERE request_id=?`).run(requestId);
+      db.prepare(`UPDATE payment_attempts SET status='failed',result_description=?,updated_at=CURRENT_TIMESTAMP WHERE request_id=?`).run(String(data.errorMessage || data.ResponseDescription || 'M-Pesa did not accept the payment request.').slice(0, 500), requestId);
       return res.status(502).json({ success: false, requestId, message: data.errorMessage || data.ResponseDescription || 'M-Pesa did not accept the payment request.' });
     }
     db.prepare(`UPDATE payment_attempts SET merchant_request_id=?,checkout_request_id=?,status='stk_sent',updated_at=CURRENT_TIMESTAMP WHERE request_id=?`).run(data.MerchantRequestID || null, data.CheckoutRequestID || null, requestId);
     res.json({ success: true, requestId, message: 'STK Push sent. Complete the prompt on your phone; payment is not confirmed until callback verification.', packageName, amount, currency: 'KES', checkoutRequestId: data.CheckoutRequestID });
-  } catch (error) { console.error(`[${requestId}] STK error:`, error.message); res.status(502).json({ success: false, requestId, message: 'Payment request could not be completed.' }); }
+  } catch (error) {
+    db.prepare(`UPDATE payment_attempts SET status='failed',result_description='STK request could not be completed',updated_at=CURRENT_TIMESTAMP WHERE request_id=? AND status='pending'`).run(requestId);
+    console.error(`[${requestId}] M-Pesa STK request failed:`, error.message);
+    res.status(502).json({ success: false, requestId, message: 'Payment request could not be completed.' });
+  }
+});
+app.get('/api/mpesa/payments/:requestId', requireSession, (req, res) => {
+  const attempt = db.prepare('SELECT request_id,package_name,amount,status,mpesa_receipt,created_at FROM payment_attempts WHERE request_id=? AND user_id=?').get(String(req.params.requestId), req.member.id);
+  if (!attempt) return res.status(404).json({ success: false, message: 'Payment attempt not found.' });
+  const status = ['paid'].includes(attempt.status) ? 'Successful'
+    : ['failed', 'rejected'].includes(attempt.status) ? 'Failed'
+      : 'Pending';
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, payment: { requestId: attempt.request_id, packageName: attempt.package_name, amount: attempt.amount, status, receipt: status === 'Successful' ? attempt.mpesa_receipt : null, createdAt: attempt.created_at } });
 });
 app.post('/api/mpesa/callback', (req, res) => {
   const callback = req.body?.Body?.stkCallback;
   if (!callback?.CheckoutRequestID) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback payload' });
   try {
     const attempt = db.prepare('SELECT * FROM payment_attempts WHERE checkout_request_id=?').get(callback.CheckoutRequestID);
-    if (!attempt || ['paid','paid_unlinked','review'].includes(attempt.status)) return res.json({ ResultCode: 0, ResultDesc: 'Callback recorded' });
+    if (!attempt || ['paid','paid_unlinked','review','failed','rejected'].includes(attempt.status)) return res.json({ ResultCode: 0, ResultDesc: 'Callback recorded' });
     const resultCode = Number(callback.ResultCode);
-    if (resultCode !== 0) {
-      db.prepare(`UPDATE payment_attempts SET status='failed',result_code=?,result_description=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(resultCode, String(callback.ResultDesc || 'Payment failed'), attempt.id);
-      const failedUser = db.prepare('SELECT id FROM users WHERE phone=?').get(attempt.phone);
-      if (failedUser) notifyUser(failedUser.id, 'Payment rejected', `Your ${attempt.package_name} membership payment was rejected. ${String(callback.ResultDesc || 'Please try again.')}`, 'payment');
-      return res.json({ ResultCode: 0, ResultDesc: 'Payment failure recorded' });
-    }
+    if (!Number.isInteger(resultCode) || resultCode < 0) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback result code' });
     const metadata = Object.fromEntries((callback.CallbackMetadata?.Item || []).filter((item) => item.Name).map((item) => [item.Name, item.Value ?? null]));
     const receipt = String(metadata.MpesaReceiptNumber || '').trim();
-    if (Number(metadata.Amount) !== attempt.amount || normalizePhone(metadata.PhoneNumber) !== attempt.phone || !/^[A-Z0-9]{6,20}$/.test(receipt)) {
-      db.prepare(`UPDATE payment_attempts SET status='review',result_description='Callback details require review',updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(attempt.id);
-      return res.json({ ResultCode: 0, ResultDesc: 'Payment received for review' });
-    }
-    const user = db.prepare('SELECT id FROM users WHERE phone=?').get(attempt.phone);
-    const account = user ? db.prepare('SELECT id FROM accounts WHERE user_id=?').get(user.id) : null;
-    db.transaction(() => {
-      if (user && account) {
-        db.prepare(`INSERT INTO transactions (user_id,account_id,type,amount,status,reference,description) VALUES (?,?,?,?,'completed',?,?)`).run(user.id, account.id, 'membership_payment', attempt.amount, receipt, `Online Sphere ${attempt.package_name} membership`);
-        db.prepare(`UPDATE accounts SET package=?,activation_fee=?,status='active',updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`).run(attempt.package_name, attempt.amount, account.id, user.id);
-        notifyUser(user.id, 'Membership activated', `Your ${attempt.package_name} membership is active after payment confirmation.`, 'membership');
+    const finish = db.transaction(() => {
+      const current = db.prepare('SELECT * FROM payment_attempts WHERE id=?').get(attempt.id);
+      if (!current || ['paid','paid_unlinked','review','failed','rejected'].includes(current.status)) return current?.status || 'missing';
+      if (resultCode !== 0) {
+        db.prepare(`UPDATE payment_attempts SET status='failed',result_code=?,result_description=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(resultCode, String(callback.ResultDesc || 'Payment failed').slice(0, 500), current.id);
+        if (current.user_id) notifyUser(current.user_id, 'Payment failed', `Your ${current.package_name} payment was not completed.`, 'payment');
+        return 'failed';
       }
-      db.prepare(`UPDATE payment_attempts SET status=?,mpesa_receipt=?,result_code=?,result_description=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(user && account ? 'paid' : 'paid_unlinked', receipt, resultCode, String(callback.ResultDesc || 'Success'), attempt.id);
-    })();
-    res.json({ ResultCode: 0, ResultDesc: 'Callback processed' });
-  } catch (error) { console.error('[M-Pesa callback]', error.message); res.json({ ResultCode: 0, ResultDesc: 'Callback received for investigation' }); }
+      if (Number(metadata.Amount) !== current.amount || normalizePhone(metadata.PhoneNumber) !== current.phone || !/^[A-Z0-9]{6,20}$/.test(receipt)) {
+        db.prepare(`UPDATE payment_attempts SET status='review',result_description='Callback details require review',updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(current.id);
+        return 'review';
+      }
+      if (db.prepare('SELECT id FROM payment_attempts WHERE mpesa_receipt=? AND id<>?').get(receipt, current.id)) {
+        db.prepare(`UPDATE payment_attempts SET status='review',result_description='Receipt already linked to another payment',updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(current.id);
+        return 'review';
+      }
+      if (db.prepare('SELECT id FROM transactions WHERE reference=?').get(receipt)) {
+        db.prepare(`UPDATE payment_attempts SET status='review',result_description='Receipt already linked to another transaction',updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(current.id);
+        return 'review';
+      }
+      const user = db.prepare('SELECT id FROM users WHERE id=? AND phone=?').get(current.user_id, current.phone);
+      const account = user ? db.prepare('SELECT id FROM accounts WHERE user_id=?').get(user.id) : null;
+      if (!user || !account) {
+        db.prepare(`UPDATE payment_attempts SET status='review',result_description='Member account requires review',updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(current.id);
+        return 'review';
+      }
+      const claimed = db.prepare(`UPDATE payment_attempts SET status='processing' WHERE id=? AND status IN ('pending','stk_sent')`).run(current.id);
+      if (!claimed.changes) return 'duplicate';
+      db.prepare(`INSERT INTO transactions (user_id,account_id,type,amount,status,reference,description) VALUES (?,?,? ,?,'completed',?,?)`).run(user.id, account.id, 'deposit', current.amount, receipt, `Online Sphere ${current.package_name} membership payment and wallet deposit`);
+      db.prepare(`UPDATE accounts SET package=?,activation_fee=?,status='active',balance=balance+?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`).run(current.package_name, current.amount, current.amount, account.id, user.id);
+      db.prepare(`UPDATE payment_attempts SET status='paid',mpesa_receipt=?,result_code=?,result_description=?,transaction_date=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(receipt, resultCode, String(callback.ResultDesc || 'Success').slice(0, 500), metadata.TransactionDate ? String(metadata.TransactionDate) : null, current.id);
+      notifyUser(user.id, 'Payment successful', `Your ${current.package_name} membership is active and KSh ${current.amount.toLocaleString('en-KE')} was added to your wallet.`, 'payment');
+      return 'paid';
+    });
+    const outcome = finish();
+    if (outcome === 'missing') return res.status(500).json({ ResultCode: 1, ResultDesc: 'Payment attempt could not be found' });
+    const descriptions = { paid: 'Callback processed', failed: 'Payment failure recorded', review: 'Payment received for review', duplicate: 'Callback already processed', missing: 'Unknown payment attempt' };
+    res.json({ ResultCode: 0, ResultDesc: descriptions[outcome] || 'Callback recorded' });
+  } catch (error) {
+    console.error('[M-Pesa callback] Processing failed:', error.message);
+    res.status(500).json({ ResultCode: 1, ResultDesc: 'Callback processing failed' });
+  }
 });
 app.post('/api/ai/chat', async (req, res) => {
   try {
