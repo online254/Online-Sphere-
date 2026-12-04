@@ -6,6 +6,3 @@ services:
     rootDir: .
     buildCommand: npm install
     startCommand: node admin-bootstrap.js
-    envVars:
-      - key: DATABASE_URL
-        sync: false

@@ -1,7 +1,7 @@
 {
   "name": "online-sphere-backend",
   "version": "1.0.0",
-  "description": "Online Sphere backend with M-PESA Daraja integration and PostgreSQL database",
+  "description": "Online Sphere backend with M-PESA Daraja integration and AI assistant",
   "main": "server.js",
   "scripts": {
     "start": "node admin-bootstrap.js",
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "axios": "^1.7.9",
+    "better-sqlite3": "^12.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
