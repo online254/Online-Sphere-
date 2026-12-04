@@ -146,15 +146,24 @@
 
   async function loadDashboard() {
     try {
+      const sessionResponse = await fetch(`${API_BASE}/api/auth/me`, { credentials: 'include', cache: 'no-store' });
+      const session = await sessionResponse.json().catch(() => ({}));
+      if (sessionResponse.status === 401) {
+        setStatus('Please sign in to continue.');
+        window.location.replace('auth.html');
+        return;
+      }
+      if (!sessionResponse.ok) throw new Error(session.message || 'Your account session could not be verified.');
+
       const response = await fetch(`${API_BASE}/api/me/dashboard`, { credentials: 'include', cache: 'no-store' });
       const result = await response.json().catch(() => ({}));
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
         setStatus('Your session expired. Redirecting to sign in…');
         setTimeout(() => window.location.replace('auth.html'), 700);
         return;
       }
       if (!response.ok) throw new Error(result.message || 'The dashboard service is temporarily unavailable.');
-      showDashboard(result.dashboard || result);
+      showDashboard(result.dashboard || result, session.user);
       checkAdminAccess();
     } catch (error) {
       setStatus(error.message, false);
