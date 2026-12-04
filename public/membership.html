@@ -23,7 +23,7 @@ button{cursor:pointer}
 h1,h2,h3{font-family:"Space Grotesk",sans-serif}
 p{color:var(--muted);line-height:1.75}
 .gradient{background:linear-gradient(100deg,#62e4ff,#7e8cff,#c187ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-header{height:74px;position:sticky;top:0;z-index:20;background:#050816ed;backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
+header{height:64px;position:sticky;top:0;z-index:20;background:#050816ed;backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
 .nav{height:100%;display:flex;align-items:center;justify-content:space-between;gap:18px}
 .brand{display:flex;align-items:center;gap:10px;font:700 19px "Space Grotesk",sans-serif}
 .brand-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:linear-gradient(135deg,#318bff,#9a53f4);font-size:22px}
@@ -37,37 +37,28 @@ header{height:74px;position:sticky;top:0;z-index:20;background:#050816ed;backdro
 .mobile{display:none;position:absolute;top:74px;left:0;right:0;background:#080d20;padding:15px 5%;border-bottom:1px solid var(--line)}
 .mobile.open{display:flex;flex-direction:column}
 .mobile a{padding:13px 0;border-bottom:1px solid var(--line);font-size:14px}
-.hero{padding:70px 0 45px}
-.hero-grid{display:grid;grid-template-columns:1fr .85fr;align-items:center;gap:45px}
+.hero{padding:14px 0 0}
+.hero-grid{text-align:center}
 .eyebrow{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:50px;background:#111a33;font-size:11px;color:#d0dcfa;letter-spacing:.6px}
 h1{font-size:clamp(42px,5.4vw,66px);line-height:1.05;letter-spacing:-2.5px;margin:22px 0}
-.hero p{max-width:560px;font-size:15px}
-.hero-art{height:340px;position:relative;border-radius:24px;overflow:hidden;border:1px solid #789dff44}
-.hero-art img{height:100%;width:100%;object-fit:cover}
-.hero-art:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#050816cc,transparent 65%)}
-.art-caption{position:absolute;z-index:1;bottom:18px;left:18px;right:18px;padding:15px;border-radius:14px;background:#071127c9;border:1px solid #ffffff25;backdrop-filter:blur(10px)}
-.art-caption strong{font:600 17px "Space Grotesk"}
-.art-caption p{font-size:12px;margin:5px 0 0}
-.intro{text-align:center;padding:35px 0 25px}
-.intro h2{font-size:clamp(28px,4vw,42px);margin:14px 0 8px}
-.intro p{font-size:14px;max-width:620px;margin:0 auto}
-.packages{display:grid;grid-template-columns:repeat(3,1fr);gap:19px;padding:22px 0 45px;align-items:stretch}
-.package{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:23px;padding:27px;background:linear-gradient(145deg,#121e3b,#080e20);display:flex;flex-direction:column}
+.hero h1{font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-1px;margin:8px 0 0}
+.hero h1 br{display:none}
+.packages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:14px 0 24px;align-items:stretch}
+.package{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:18px;padding:18px;background:linear-gradient(145deg,#121e3b,#080e20);display:flex;flex-direction:column}
 .package:before{content:"";position:absolute;width:200px;height:200px;right:-100px;top:-100px;background:#357bff1c;border-radius:50%;filter:blur(10px);pointer-events:none}
 .package.silver:before{background:#9e70ff25}
 .package.gold:before{background:#ffbd5c18}
 .package.featured{border-color:#8d71ff;box-shadow:0 0 35px #7253ff16}
-.package-icon{width:49px;height:49px;display:grid;place-items:center;border:1px solid var(--line);border-radius:15px;background:#ffffff08;font-size:25px}
-.package h3{font-size:22px;margin:20px 0 5px}
-.package-description{font-size:13px;min-height:44px;margin:0}
-.price{font:700 34px "Space Grotesk",sans-serif;margin:23px 0 5px}
+.package-icon{width:38px;height:38px;display:grid;place-items:center;border:1px solid var(--line);border-radius:12px;background:#ffffff08;font-size:20px}
+.package h3{font-size:19px;margin:10px 0 3px}
+.price{font:700 27px "Space Grotesk",sans-serif;margin:12px 0 3px}
 .price-note{font-size:11px;color:#91a1c2}
-.package hr{width:100%;border:0;border-top:1px solid var(--line);margin:22px 0}
-.package ul{list-style:none;padding:0;margin:0 0 25px;flex:1}
-.package li{font-size:12px;color:#c8d3ea;padding:10px 0;line-height:1.5}
+.package hr{width:100%;border:0;border-top:1px solid var(--line);margin:11px 0}
+.package ul{list-style:none;padding:0;margin:0 0 13px;flex:1}
+.package li{font-size:12px;color:#c8d3ea;padding:5px 0;line-height:1.35}
 .package li:before{content:"✓";color:#6de5f1;margin-right:10px;font-weight:bold}
 .package .btn{width:100%}
-.popular{position:absolute;top:17px;right:15px;border-radius:30px;background:#9161ff29;color:#d7c8ff;padding:6px 9px;font-size:10px}
+.popular{position:absolute;top:10px;right:10px;border-radius:30px;background:#9161ff29;color:#d7c8ff;padding:5px 7px;font-size:9px}
 .notice{border:1px solid var(--line);background:#101a303e;padding:17px;border-radius:14px;font-size:12px;line-height:1.8;color:#a5b4d2;margin:5px 0 55px}
 .notice strong{color:#e0e8ff}
 .process{border-top:1px solid var(--line);padding:55px 0;background:#0b122626}
@@ -77,7 +68,7 @@ h1{font-size:clamp(42px,5.4vw,66px);line-height:1.05;letter-spacing:-2.5px;margi
 .process-card span{color:#70dfff;font:700 12px "Space Grotesk"}
 .process-card h3{font-size:16px;margin:14px 0 7px}
 .process-card p{font-size:12px;margin:0}
-footer{border-top:1px solid var(--line);padding:26px 0;background:#040714}
+footer{border-top:1px solid var(--line);padding:16px 0;background:#040714}
 .footer{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
 .footer p{font-size:11px;margin:0}
 .footer-links{display:flex;gap:16px;flex-wrap:wrap}
@@ -101,15 +92,28 @@ input:focus,select:focus{border-color:#7198ff}
 .submit{width:100%;margin-top:19px}
 .message{font-size:12px;line-height:1.7;overflow-wrap:anywhere}
 .fineprint{font-size:11px!important;line-height:1.7!important;color:#8f9fbe!important}
-@media(max-width:850px){.links{gap:11px}.hero-grid{gap:24px}.package{padding:21px}}
+@media(max-width:850px){.links{gap:11px}.package{padding:15px}}
 @media(max-width:680px){
- header{height:68px}.links{display:none}.menu{display:block}.mobile{top:68px}
- .hero{padding:46px 0 25px}.hero-grid{grid-template-columns:1fr;gap:25px}
- h1{font-size:46px;letter-spacing:-2px}.hero-art{height:275px}
- .packages{grid-template-columns:1fr;max-width:440px;margin:auto}
- .package{padding:25px}.package-description{min-height:0}
- .intro{padding-top:25px}.process-grid{grid-template-columns:1fr}
- .footer{align-items:flex-start;flex-direction:column}
+ header{height:60px}.links{display:none}.menu{display:block}.mobile{top:60px}
+ .hero{padding:12px 0 0}
+ .hero .eyebrow{padding:6px 9px;font-size:10px}
+ .hero h1{font-size:25px;margin-top:6px}
+ .packages{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 0 14px}
+ .package{padding:11px 9px;border-radius:15px}
+ .package-icon{width:28px;height:28px;font-size:16px;border-radius:9px}
+ .package h3{font-size:15px;margin:7px 0 2px}
+ .price{font-size:clamp(16px,5vw,22px);margin:7px 0 2px;white-space:nowrap}
+ .price-note{font-size:9px}
+ .package hr{margin:8px 0}
+ .package ul{margin-bottom:8px}
+ .package li{font-size:10px;padding:3px 0;line-height:1.25}
+ .package li:before{margin-right:4px}
+ .package .btn{font-size:10px;padding:8px 2px;white-space:nowrap}
+ .package .popular{display:none}
+ .footer{align-items:center;gap:6px}
+ .footer p{font-size:9px}
+ .footer-links{gap:9px}
+ .footer-links a{font-size:9px}
 }
 </style>
 </head>
@@ -144,39 +148,24 @@ input:focus,select:focus{border-color:#7198ff}
 <main>
 <section class="hero">
   <div class="wrap hero-grid">
-    <div>
-      <span class="eyebrow">✦ MEMBERSHIP OPTIONS</span>
-      <h1>Your journey.<br>Your <span class="gradient">next step.</span></h1>
-      <p>Review the available Online Sphere membership options. Choose a package, check the amount and use M-Pesa to submit a payment request.</p>
-      <a href="#packages" class="btn primary">Compare packages ↓</a>
-    </div>
-    <div class="hero-art">
-      <img src="https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?auto=format&fit=crop&w=1100&q=85" alt="Abstract blue and purple digital artwork">
-      <div class="art-caption"><strong>Discover. Learn. Work.</strong><p>Explore the digital world with Online Sphere.</p></div>
-    </div>
+    <span class="eyebrow">✦ MEMBERSHIP OPTIONS</span>
+    <h1>Choose your <span class="gradient">package.</span></h1>
   </div>
 </section>
 
-<section class="intro wrap" id="packages">
-  <span class="eyebrow">CHOOSE YOUR PACKAGE</span>
-  <h2>Membership, <span class="gradient">made clear.</span></h2>
-  <p>Compare the listed prices before proceeding. Read the platform's terms and any applicable refund policy before paying.</p>
-</section>
-
-<section class="wrap">
+<section class="wrap" id="packages" aria-label="Membership packages">
   <div class="packages">
     <article class="package">
       <div class="package-icon">◈</div>
       <h3>Bronze</h3>
-      <p class="package-description">A starting membership option.</p>
       <div class="price">KSh 1,000</div>
       <div class="price-note">One package payment</div>
       <hr>
       <ul>
-        <li>Bronze membership selection</li>
-        <li>Platform access subject to terms</li>
-        <li>Explore published digital categories</li>
-        <li>Support subject to platform policy</li>
+        <li>Bronze membership</li>
+        <li>Platform access</li>
+        <li>Digital categories</li>
+        <li>Member support</li>
       </ul>
       <button class="btn" onclick="openCheckout('Bronze')">Choose Bronze →</button>
     </article>
@@ -185,15 +174,14 @@ input:focus,select:focus{border-color:#7198ff}
       <span class="popular">FEATURED OPTION</span>
       <div class="package-icon">✧</div>
       <h3>Silver</h3>
-      <p class="package-description">An alternative membership level.</p>
       <div class="price">KSh 1,750</div>
       <div class="price-note">One package payment</div>
       <hr>
       <ul>
-        <li>Silver membership selection</li>
-        <li>Platform access subject to terms</li>
-        <li>Explore published digital categories</li>
-        <li>Support subject to platform policy</li>
+        <li>Silver membership</li>
+        <li>Platform access</li>
+        <li>Digital categories</li>
+        <li>Member support</li>
       </ul>
       <button class="btn primary" onclick="openCheckout('Silver')">Choose Silver →</button>
     </article>
@@ -201,35 +189,19 @@ input:focus,select:focus{border-color:#7198ff}
     <article class="package gold">
       <div class="package-icon">✦</div>
       <h3>Gold</h3>
-      <p class="package-description">A higher-priced membership option.</p>
       <div class="price">KSh 2,500</div>
       <div class="price-note">One package payment</div>
       <hr>
       <ul>
-        <li>Gold membership selection</li>
-        <li>Platform access subject to terms</li>
-        <li>Explore published digital categories</li>
-        <li>Support subject to platform policy</li>
+        <li>Gold membership</li>
+        <li>Platform access</li>
+        <li>Digital categories</li>
+        <li>Member support</li>
       </ul>
       <button class="btn" onclick="openCheckout('Gold')">Choose Gold →</button>
     </article>
   </div>
 
-  <div class="notice">
-    <strong>Important before payment</strong><br>
-    Membership does not guarantee employment, available tasks, earnings or investment returns. Confirm what your selected membership includes and review the refund terms before making payment. Do not share your M-Pesa PIN with anyone.
-  </div>
-</section>
-
-<section class="process">
-  <div class="wrap">
-    <h2>How M-Pesa checkout works</h2>
-    <div class="process-grid">
-      <article class="process-card"><span>STEP 01</span><h3>Select a package</h3><p>Choose Bronze, Silver or Gold and verify the displayed amount.</p></article>
-      <article class="process-card"><span>STEP 02</span><h3>Enter your number</h3><p>Enter a valid Kenyan Safaricom mobile number and request the STK prompt.</p></article>
-      <article class="process-card"><span>STEP 03</span><h3>Check payment status</h3><p>Follow the prompt on your phone. A submitted request is not proof that payment succeeded.</p></article>
-    </div>
-  </div>
 </section>
 </main>
 
@@ -273,7 +245,6 @@ input:focus,select:focus{border-color:#7198ff}
 
       <button class="btn primary submit" id="submitButton" type="submit">Send STK Push ↗</button>
       <p class="message" id="message" role="status" aria-live="polite"></p>
-      <p class="fineprint">After verified M-Pesa confirmation, this payment activates the selected membership and credits the same amount to your wallet. Never enter your M-Pesa PIN on this website.</p>
     </form>
   </div>
 </div>
@@ -479,4 +450,3 @@ mobileNav.querySelectorAll("a").forEach(function(link) {
 </script>
 </body>
 </html>
-
