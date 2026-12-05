@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node admin-bootstrap.js",
-    "dev": "node admin-bootstrap.js"
+    "dev": "node admin-bootstrap.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
