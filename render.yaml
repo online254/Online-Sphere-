@@ -6,3 +6,20 @@ services:
     rootDir: .
     buildCommand: npm install
     startCommand: node admin-bootstrap.js
+    envVars:
+      - key: MPESA_ENV
+        value: production
+      - key: MPESA_TRANSACTION_TYPE
+        value: CustomerBuyGoodsOnline
+      - key: MPESA_CALLBACK_URL
+        value: https://online-sphere-backend.onrender.com/api/mpesa/callback
+      - key: MPESA_CONSUMER_KEY
+        sync: false
+      - key: MPESA_CONSUMER_SECRET
+        sync: false
+      - key: MPESA_BUSINESS_SHORT_CODE
+        sync: false
+      - key: MPESA_PARTY_B
+        sync: false
+      - key: MPESA_PASSKEY
+        sync: false

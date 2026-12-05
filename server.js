@@ -448,7 +448,7 @@ app.post('/api/opportunities/:id/submit', requireSession, (req, res) => {
 });
 
 // M-Pesa credentials and the shortcode/Till relationship must match Safaricom provisioning.
-const MPESA_TRANSACTION_TYPES = new Set(['CustomerPayBillOnline', 'CustomerBuyGoodsOnline']);
+const MPESA_TRANSACTION_TYPES = new Set(['CustomerBuyGoodsOnline']);
 function mpesaConfig() {
   const config = {
     environment: String(process.env.MPESA_ENV || '').trim().toLowerCase(),
@@ -472,6 +472,7 @@ function mpesaConfig() {
     if (!value || /^(YOUR_|CHANGE_ME|replace-with)/i.test(value)) issues.push(key);
   }
   if (!['production', 'sandbox'].includes(config.environment)) issues.push('MPESA_ENV');
+  if (process.env.NODE_ENV === 'production' && config.environment !== 'production') issues.push('MPESA_ENV');
   if (!MPESA_TRANSACTION_TYPES.has(config.transactionType)) issues.push('MPESA_TRANSACTION_TYPE');
   if (config.businessShortCode && !/^\d{5,8}$/.test(config.businessShortCode)) issues.push('MPESA_BUSINESS_SHORT_CODE');
   if (config.partyB && !/^\d{5,8}$/.test(config.partyB)) issues.push('MPESA_PARTY_B');
@@ -495,6 +496,26 @@ async function mpesaToken(config) {
   if (!response.ok || !data.access_token) throw new Error('M-Pesa authentication failed');
   return data.access_token;
 }
+async function mpesaQuery(config, checkoutRequestId) {
+  const timestamp = mpesaTimestamp();
+  const response = await fetch(`${config.baseURL}/mpesa/stkpushquery/v1/query`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await mpesaToken(config)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      BusinessShortCode: config.businessShortCode,
+      Password: Buffer.from(`${config.businessShortCode}${config.passkey}${timestamp}`).toString('base64'),
+      Timestamp: timestamp,
+      CheckoutRequestID: checkoutRequestId
+    }),
+    signal: AbortSignal.timeout(20000)
+  });
+  const data = await response.json().catch(() => ({}));
+  const hasResultCode = data.ResultCode !== undefined && data.ResultCode !== null && data.ResultCode !== '';
+  if (!response.ok || String(data.ResponseCode) !== '0' || !hasResultCode || !Number.isInteger(Number(data.ResultCode))) {
+    throw new Error('Safaricom transaction status could not be verified');
+  }
+  return data;
+}
 app.post('/api/mpesa/stkpush', requireSession, async (req, res) => {
   const requestId = crypto.randomUUID();
   try {
@@ -508,7 +529,10 @@ app.post('/api/mpesa/stkpush', requireSession, async (req, res) => {
     const activeAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
     if (activeAttempt) return res.status(409).json({ success: false, pending: true, requestId: activeAttempt.request_id, message: 'A payment request is already pending. Check its status before trying again.' });
     const config = mpesaConfig();
-    if (config.issues.length) return res.status(503).json({ success: false, requestId, message: 'Payment service is not fully configured for the provisioned Safaricom account.' });
+    if (config.issues.length) {
+      console.error(`[${requestId}] M-Pesa configuration incomplete: ${config.issues.join(', ')}`);
+      return res.status(503).json({ success: false, requestId, message: 'Payment service is not fully configured for the provisioned Safaricom Buy Goods account.' });
+    }
     const amount = PACKAGES[packageName];
     const createAttempt = db.transaction(() => {
       const activeAttempt = db.prepare(`SELECT request_id FROM payment_attempts WHERE user_id=? AND status IN ('pending','stk_sent') ORDER BY id DESC LIMIT 1`).get(req.member.id);
@@ -559,14 +583,35 @@ app.get('/api/mpesa/payments/:requestId', requireSession, (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({ success: true, payment: { requestId: attempt.request_id, packageName: attempt.package_name, amount: attempt.amount, status, receipt: status === 'Successful' ? attempt.mpesa_receipt : null, createdAt: attempt.created_at } });
 });
-app.post('/api/mpesa/callback', (req, res) => {
+app.post('/api/mpesa/callback', async (req, res) => {
   const callback = req.body?.Body?.stkCallback;
   if (!callback?.CheckoutRequestID) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback payload' });
   try {
     const attempt = db.prepare('SELECT * FROM payment_attempts WHERE checkout_request_id=?').get(callback.CheckoutRequestID);
-    if (!attempt || ['paid','paid_unlinked','review','failed','rejected'].includes(attempt.status)) return res.json({ ResultCode: 0, ResultDesc: 'Callback recorded' });
+    if (!attempt) {
+      console.error('[M-Pesa callback] No payment attempt matches the checkout request');
+      return res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment confirmation is temporarily unavailable' });
+    }
+    if (['paid','paid_unlinked','review','failed','rejected'].includes(attempt.status)) return res.json({ ResultCode: 0, ResultDesc: 'Callback recorded' });
+    const hasResultCode = callback.ResultCode !== undefined && callback.ResultCode !== null && callback.ResultCode !== '';
     const resultCode = Number(callback.ResultCode);
-    if (!Number.isInteger(resultCode) || resultCode < 0) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback result code' });
+    if (!hasResultCode || !Number.isInteger(resultCode) || resultCode < 0) return res.status(400).json({ ResultCode: 1, ResultDesc: 'Invalid callback result code' });
+    const config = mpesaConfig();
+    if (config.issues.length) {
+      console.error(`[${attempt.request_id}] M-Pesa callback cannot be verified; configuration incomplete: ${config.issues.join(', ')}`);
+      return res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment confirmation is temporarily unavailable' });
+    }
+    const verified = await mpesaQuery(config, callback.CheckoutRequestID);
+    if (
+      String(verified.CheckoutRequestID || '') !== String(callback.CheckoutRequestID) ||
+      Number(verified.ResultCode) !== resultCode ||
+      !attempt.merchant_request_id ||
+      String(callback.MerchantRequestID || '') !== attempt.merchant_request_id ||
+      String(verified.MerchantRequestID || '') !== attempt.merchant_request_id
+    ) {
+      console.error(`[${attempt.request_id}] Safaricom callback did not match the Daraja transaction query`);
+      return res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment confirmation is temporarily unavailable' });
+    }
     const metadata = Object.fromEntries((callback.CallbackMetadata?.Item || []).filter((item) => item.Name).map((item) => [item.Name, item.Value ?? null]));
     const receipt = String(metadata.MpesaReceiptNumber || '').trim();
     const finish = db.transaction(() => {
@@ -609,7 +654,7 @@ app.post('/api/mpesa/callback', (req, res) => {
     res.json({ ResultCode: 0, ResultDesc: descriptions[outcome] || 'Callback recorded' });
   } catch (error) {
     console.error('[M-Pesa callback] Processing failed:', error.message);
-    res.status(500).json({ ResultCode: 1, ResultDesc: 'Callback processing failed' });
+    res.status(503).json({ ResultCode: 1, ResultDesc: 'Payment confirmation is temporarily unavailable' });
   }
 });
 app.post('/api/ai/chat', async (req, res) => {
